@@ -1,0 +1,8 @@
+torch
+transformers>=5.24
+accelerate
+datasets
+numpy
+matplotlib
+requests
+pytest
