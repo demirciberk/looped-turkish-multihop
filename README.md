@@ -14,7 +14,8 @@ Model: `thinkingmachines/TML-d24-varloop-research`. The released Inkling 2 Mini 
 | `readout.py` | Reads the answers after every loop (Transformers path) |
 | `hidden.cpp` | Reads the hidden state after every loop inside llama.cpp |
 | `colab.py` | Installs and drives llama.cpp on Google Colab |
-| `analyze.py` | Writes the tables and the figure |
+| `analyze.py` | Writes the tables and the figure of accuracy by hops |
+| `figures.py` | Draws the other three figures from those tables |
 
 ## Which path?
 
@@ -42,6 +43,7 @@ The experiments ran on an L4 (24 GB). The 8 GB setup was not tested.
     python run.py server --passes 1 --out runs/t1.jsonl
 
     mkdir -p out && python analyze.py runs/*.jsonl --out out
+    python figures.py out
 
 An interrupted run resumes with the same command. Do not mix `hf` and `server` outputs in one analysis, because their quantisation differs.
 
