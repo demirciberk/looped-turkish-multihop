@@ -11,10 +11,10 @@ import sys
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
-from matplotlib.patches import FancyArrowPatch, Rectangle
+from matplotlib.patches import Circle, FancyArrowPatch, FancyBboxPatch, Polygon, Rectangle
 
 BLUE, ORANGE, AQUA, VIOLET = "#257de0", "#f47230", "#00b894", "#6a4ce2"
-INK, MUTED, RULE, GREY = "#191919", "#666666", "#d5d5d5", "#a8a8a8"
+INK, MUTED, GREY = "#191919", "#666666", "#a8a8a8"
 plt.rcParams.update({"font.family": ["Liberation Sans", "Arial", "DejaVu Sans"], "font.size": 8, "axes.edgecolor": MUTED, "axes.labelcolor": INK, "text.color": INK,
                      "xtick.color": MUTED, "ytick.color": MUTED, "axes.spines.top": False,
                      "axes.spines.right": False, "pdf.fonttype": 42})
@@ -33,52 +33,131 @@ def interval(cell):
 
 
 def model(path):
-    fig, ax = plt.subplots(figsize=(6.4, 3.3))
-    colour = {"Prelude": GREY, "Core": BLUE, "Coda": ORANGE}
-
-    def block(x, y, w, name, label, h=1.0):
-        ax.add_patch(Rectangle((x + 0.15, y), w - 0.3, h, facecolor=colour[name], edgecolor="none"))
-        ax.text(x + w / 2, y + h / 2, label, ha="center", va="center", fontsize=6.8,
-                color="white" if name == "Core" else INK)
-
-    def arrow(a, b, **kw):
-        ax.add_patch(FancyArrowPatch(a, b, arrowstyle="-|>", mutation_scale=8, color=MUTED, lw=1, **kw))
-
-    # (a) the architecture
-    y = 8.0
-    ax.text(-13, y + 2.4, "(a) Model", fontweight="bold")
-    ax.text(-2.6, y + 0.65, "Prompt", ha="right", va="center")
-    arrow((-2.3, y + 0.65), (0.1, y + 0.65))
-    block(0, y, 13, "Prelude", "Prelude\nlayers 0–5, once", 1.3)
-    arrow((12.9, y + 0.65), (15.6, y + 0.65))
-    block(15.5, y, 19, "Core", "Core\nlayers 6–17, $T$ passes", 1.3)
-    arrow((34.4, y + 0.65), (37.1, y + 0.65))
-    block(37, y, 14, "Coda", "Coda\nlayers 18–23, once", 1.3)
-    arrow((50.9, y + 0.65), (53.3, y + 0.65))
-    ax.text(53.6, y + 0.65, "Answer", va="center")
-    arrow((33, y + 1.35), (17, y + 1.35), connectionstyle="arc3,rad=0.28")
-    ax.text(25, y + 2.72, "message to the next pass", ha="center", color=MUTED, fontsize=7)
-
-    # (b) layers visited when stopping after three passes, drawn to scale
-    ax.text(-13, 6.35, "(b) Layers visited per token when stopping after three passes", fontweight="bold")
-    plans = [("Fixed count", "PCCCD"), ("Hidden-state rule", "PCCCD"), ("Output rule", "PCDCDCD")]
-    for (name, plan), y in zip(plans, (4.7, 2.9, 1.1)):
-        x = 0
-        ax.text(-1, y + 0.5, name, ha="right", va="center")
-        passes = 0
-        for s in plan:
-            kind, w = {"P": ("Prelude", PRELUDE), "C": ("Core", CORE), "D": ("Coda", CODA)}[s]
-            passes += s == "C"
-            block(x, y, w, kind, {"P": "Prel.", "C": f"Pass {passes}", "D": "Coda"}[s])
-            x += w
-            if (name == "Hidden-state rule" and s == "C" and passes > 1) or (name == "Output rule" and s == "D"):
-                ax.plot([x], [y - 0.28], marker="^", ms=4.5, color=INK, clip_on=False)
-        ax.text(x + 0.8, y + 0.5, str(x), va="center", fontweight="bold")
-    ax.plot([0.6], [-0.25], marker="^", ms=4.5, color=INK)
-    ax.text(1.6, -0.25, "the rule checks whether to stop", va="center", color=MUTED, fontsize=7)
-    ax.set(xlim=(-13.5, 64), ylim=(-0.7, 11.1))
+    """Schematic of the looped model and the two kinds of exit rule. Only layer counts, no measured data."""
+    fig, ax = plt.subplots(figsize=(6.4, 5.5))
+    ax.set(xlim=(0, 128), ylim=(0, 110))
+    ax.set_position([0, 0, 1, 1])
     ax.axis("off")
-    fig.savefig(path, bbox_inches="tight", pad_inches=0.03)
+    line = "#3d4454"
+    fill = {"Prelude": "#d9dce3", "Core": "#cfe0f8", "Coda": "#fcd9c2"}
+    bar = {"Prelude": "#8b92a3", "Core": BLUE, "Coda": ORANGE}
+
+    def box(x, y, w, h, face, edge=line, lw=1.0, r=2, z=1, **kw):
+        ax.add_patch(FancyBboxPatch((x, y), w, h, boxstyle=f"round,pad=0,rounding_size={r}",
+                                    facecolor=face, edgecolor=edge, lw=lw, zorder=z, **kw))
+
+    def text(x, y, s, size=7, **kw):
+        kw = {"ha": "center", "va": "center", "zorder": 6, **kw}
+        ax.text(x, y, s, fontsize=size, **kw)
+
+    def arrow(*points, color=line, lw=1.5):
+        """Right-angled path with a head on the last segment."""
+        xs, ys = zip(*points)
+        ax.plot(xs[:-1], ys[:-1], color=color, lw=lw, solid_capstyle="round", solid_joinstyle="round", zorder=4)
+        ax.add_patch(FancyArrowPatch(points[-2], points[-1], arrowstyle="-|>", mutation_scale=9, color=color, lw=lw,
+                                     shrinkA=0, shrinkB=0, zorder=4))
+
+    def layers(x, y, n, kind, w=1.5, h=9):
+        for i in range(n):
+            box(x + i * (w + 0.7), y, w, h, bar[kind], edge="none", r=0.5, z=5)
+
+    def document(x, y, w=11, h=14):
+        fold = 3
+        ax.add_patch(Polygon([(x, y), (x + w, y), (x + w, y + h - fold), (x + w - fold, y + h), (x, y + h)],
+                             facecolor="#fff3cf", edgecolor=line, lw=1, zorder=3))
+        ax.add_patch(Polygon([(x + w - fold, y + h), (x + w - fold, y + h - fold), (x + w, y + h - fold)],
+                             facecolor="#f3d98a", edgecolor=line, lw=1, zorder=3))
+        for i in range(4):
+            ax.plot([x + 2, x + w - (2 if i else 4.5)], [y + h - 4.5 - 2.4 * i] * 2, color=line, lw=0.9, zorder=4)
+
+    def bars(x, y):
+        """Answer probabilities, one option ahead of the others."""
+        for i, h in enumerate((1.8, 7.5, 2.8, 1.2, 2.2)):
+            ax.add_patch(Rectangle((x + 2 * i, y), 1.4, h, color=ORANGE if i == 1 else "#c3c7d0", zorder=5))
+        ax.plot([x - 0.6, x + 10], [y, y], color=line, lw=0.9, zorder=5)
+
+    def states(x, y):
+        """Two hidden states and the distance between them."""
+        for dx, shades in ((0, (0.85, 0.35, 0.6, 0.2)), (7, (0.8, 0.45, 0.6, 0.25))):
+            for i, a in enumerate(shades):
+                ax.add_patch(Rectangle((x + dx, y + 2 * i), 2.6, 2, facecolor=BLUE, alpha=a, zorder=5))
+                ax.add_patch(Rectangle((x + dx, y + 2 * i), 2.6, 2, facecolor="none", edgecolor=line, lw=0.6, zorder=5))
+        ax.add_patch(FancyArrowPatch((x + 2.9, y + 4), (x + 6.7, y + 4), arrowstyle="<|-|>", mutation_scale=5,
+                                     color=line, lw=0.9, shrinkA=0, shrinkB=0, zorder=5))
+
+    def question(x, y, s):
+        ax.add_patch(Polygon([(x - 9, y), (x, y + 6), (x + 9, y), (x, y - 6)], facecolor="#e3f3e4", edgecolor=line, lw=1, zorder=3))
+        text(x, y, s, 6.3)
+
+    def stop(x, y, s):
+        ax.add_patch(Circle((x, y), 3, facecolor="#2e9e4f", edgecolor="none", zorder=5))
+        ax.plot([x - 1.4, x - 0.3, x + 1.5], [y, y - 1.2, y + 1.3], color="white", lw=1.6, zorder=6)
+        text(x, y - 5, s, 6.8, fontweight="bold")
+
+    # (a) the model
+    box(1, 70, 126, 39, "#f6f7fa", edge="#c9cdd6")
+    text(4, 105.3, "(a) Looped model", 8.5, fontweight="bold", ha="left")
+    document(5.5, 81.5)
+    text(11, 78.5, "Question", fontweight="bold")
+    text(11, 74.6, "Ayşe'nin doktorunun\nkomşusu kimdir?", 6.2, color=MUTED, style="italic")
+    arrow((17.5, 88.5), (24, 88.5))
+    for x, w, name, n, note in ((24, 21, "Prelude", 6, "6 layers, once"), (51, 34, "Core", 12, "12 layers, $T$ passes"),
+                                (91, 21, "Coda", 6, "6 layers, once")):
+        box(x, 78, w, 21, fill[name], r=2.5)
+        text(x + w / 2, 95.6, name, 8, fontweight="bold")
+        layers(x + w / 2 - (2.2 * n - 0.7) / 2, 83.5, n, name)
+        text(x + w / 2, 80.7, note, 6.5)
+    arrow((45, 88.5), (51, 88.5))
+    arrow((85, 88.5), (91, 88.5))
+    arrow((112, 88.5), (117, 88.5))
+    arrow((80, 99), (80, 103), (56, 103), (56, 99), color=BLUE)
+    text(68, 105.2, "message to the next pass", 7, color=MUTED)
+    arrow((34.5, 78), (34.5, 73.5), (68, 73.5), (68, 78), color="#8b92a3")
+    text(51, 71.8, "every pass restarts from the prelude output", 7, color=MUTED)
+    stop(120.8, 88.5, "Answer")
+
+    # (b), (c) the two kinds of rule
+    for x0, title, face, edge in ((1, "(b) Output rules: margin, KL, agreement", "#fef6f0", "#f1cdb5"),
+                                  (65, "(c) Hidden-state rule", "#f1f6fd", "#bcd3f1")):
+        box(x0, 31, 62, 37, face, edge=edge)
+        text(x0 + 3, 64.5, title, 8, fontweight="bold", ha="left")
+
+    box(4, 46, 11, 11, fill["Core"]); text(9.5, 51.5, "Core\npass $t$", 6.8)
+    box(19, 46, 9, 11, fill["Coda"]); text(23.5, 51.5, "Coda", 6.8)
+    bars(31, 48.3); text(35.6, 45, "answer\nprobabilities", 6.6, va="top")
+    arrow((15, 51.5), (19, 51.5)); arrow((28, 51.5), (31, 51.5)); arrow((41, 51.5), (43.7, 51.5))
+    question(52.7, 51.5, "sure or\nstable?")
+    arrow((52.7, 45.5), (52.7, 40.5)); text(55.6, 43.6, "yes", 6.8); stop(52.7, 37.6, "Stop")
+    arrow((52.7, 57.5), (52.7, 60.8), (9.5, 60.8), (9.5, 57)); text(32, 62.2, "no: next pass", 6.8)
+    text(5, 36, "Coda runs after every pass", 7, ha="left", fontweight="bold", color="#b4470f")
+    text(5, 33.2, "$6 + 18t$ layer visits", 7, ha="left")
+
+    box(68, 46, 11, 11, fill["Core"]); text(73.5, 51.5, "Core\npass $t$", 6.8)
+    states(84.5, 47.5); text(89.3, 45, "change of the\nhidden state", 6.6, va="top")
+    arrow((79, 51.5), (83.6, 51.5)); arrow((95, 51.5), (99, 51.5))
+    question(108, 51.5, "small\nchange?")
+    arrow((108, 45.5), (108, 42)); text(111, 44, "yes", 6.8)
+    box(103.5, 33.5, 9, 8.5, fill["Coda"]); text(108, 37.7, "Coda", 6.8)
+    arrow((112.5, 37.7), (117, 37.7)); stop(120.2, 37.7, "Stop")
+    arrow((108, 57.5), (108, 60.8), (73.5, 60.8), (73.5, 57)); text(91, 62.2, "no: next pass", 6.8)
+    text(69, 36, "Coda runs once", 7, ha="left", fontweight="bold", color="#1b64be")
+    text(69, 33.2, "$12 + 12t$ layer visits", 7, ha="left")
+
+    # (d) layer visits to scale
+    box(1, 1, 126, 28, "#f6f7fa", edge="#c9cdd6")
+    text(4, 25.5, "(d) Layer visits per token when stopping after three passes (to scale)", 8, fontweight="bold", ha="left")
+    unit = 1.45
+    for name, plan, y in (("Fixed count", "PCCCD", 17), ("Hidden-state rule", "PCCCD", 10.3), ("Output rule", "PCDCDCD", 3.6)):
+        text(26, y + 2.4, name, 7.2, ha="right")
+        x, total, passes = 28, 0, 0
+        for s in plan:
+            kind, n = {"P": ("Prelude", PRELUDE), "C": ("Core", CORE), "D": ("Coda", CODA)}[s]
+            passes += s == "C"
+            box(x + 0.2, y, n * unit - 0.4, 4.8, fill[kind], edge=bar[kind], r=0.8, lw=0.9)
+            text(x + n * unit / 2, y + 2.3, {"P": "Prel.", "C": f"Pass {passes}", "D": "Coda"}[s], 6.5)
+            x, total = x + n * unit, total + n
+        text(x + 1.5, y + 2.4, str(total), 8.5, ha="left", fontweight="bold")
+    fig.savefig(path)
 
 
 def tasks(table, path):
